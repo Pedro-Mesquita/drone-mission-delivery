@@ -135,6 +135,25 @@ cd drone-mission-delivery
 rsync -a <usuario>@<ip-do-pi>:drone-mission-delivery/flight_logs/ flight_logs/
 ```
 
+### 6. Recriar o voo a partir do log (PC)
+
+O `mission_core.jsonl` de cada voo guarda a configuração da missão (`mission_config`:
+alvo, `--track`, todos os parâmetros e o comando) e, a cada troca de estado, um
+`mission_snapshot`: posição e rumo do drone, objetivo, ida ou volta, último plano A*,
+trecho voado, motivo do pouso, as fotos da última parada (pose, caixas em pixels e no
+chão) e o mapa inteiro (RLE). O replay refaz o mapa e os planos com o próprio código da
+missão e confere com o que foi gravado:
+
+```bash
+.venv/bin/python -m mission_delivery.replay flight_logs/<run_id> --png mapas/
+```
+
+Imprime uma linha por troca de estado (`MISMATCH` se o mapa ou o plano refeito diverge
+do log) e, com `--png`, desenha o mapa de cada snapshot: cinza = visto, preto = não
+visto, amarelo = área que o planejador evita, laranja = pendente, vermelho = cartolina
+confirmada, azul = plano, verde = trecho voado, rosa = drone. Um voo de 15 m ida e volta
+gera cerca de 2 MB de log.
+
 ### Antes do primeiro voo real
 
 - Confira no Pi que o `rpicam-still` funciona (o `/take_photo` da UAV API usa ele).
