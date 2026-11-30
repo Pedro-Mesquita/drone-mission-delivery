@@ -43,10 +43,17 @@ def test_the_width_is_the_narrowest_with_a_path() -> None:
     assert not zigzag(scenario.half_width - WIDTH_STEP / 2).has_path()
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("seed", [3, 5, 7])
 def test_random_scenarios_deliver_and_land(seed: int) -> None:
     assert random_scenario(seed, 7).has_path()
     assert not random_scenario(seed, 7, expect="land").has_path()
+
+
+def test_a_random_layout_with_a_path_at_every_width_has_no_land_scenario() -> None:
+    """With no margin at the track edge, some layouts cannot close the way."""
+    assert random_scenario(1, 7).has_path()
+    with pytest.raises(ValueError, match="every width that holds the cartolinas has a path"):
+        random_scenario(1, 7, expect="land")
 
 
 def test_random_scenario_is_repeatable() -> None:

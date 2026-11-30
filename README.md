@@ -170,8 +170,11 @@ Foto a foto, sempre a 4 m de altura:
 2. Para, espera o drone estabilizar e tira 3 fotos (`/take_photo`, `rpicam-still`, 1280×720).
 3. Projeta no chão as cartolinas detectadas pelo `ObbDetector`; uma cartolina vira
    obstáculo quando aparece em 2 das 3 fotos. O chão coberto pela foto fica marcado como visto.
-4. Planeja com A* até o alvo e voa só a parte da rota sobre chão já visto (com a margem
-   de segurança em volta do drone). Volta ao passo 2.
+4. Planeja com A* até o alvo e voa só a parte da rota sobre chão já visto. O centro do
+   drone fica a pelo menos 0,72 m de cada cartolina (raio 0,28 m + margem 0,30 m + 0,14 m
+   de arredondamento da grade de 10 cm). A borda da pista não tem margem: só o centro do
+   drone precisa ficar dentro dela, e o log registra um aviso (`track_edge`) quando a
+   hélice encosta ou passa da borda. Volta ao passo 2.
 5. No destino, abre o gripper (canal 9, PWM 1400) e volta ao HOME do mesmo jeito, foto a foto,
    com o mapa recomeçando vazio (o que foi visto na ida não conta). No HOME, pousa.
 

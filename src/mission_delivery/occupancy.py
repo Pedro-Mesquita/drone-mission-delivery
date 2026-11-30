@@ -25,9 +25,11 @@ class OccupancyGrid:
     Until then a sighted cell is pending: it blocks the planner like an
     obstacle, and a photo that shows it clearly with no detection
     (`clear_unconfirmed`) frees it.
-    Everything outside the geofence is an obstacle. `blocked` is the obstacle
-    map inflated by the drone radius plus the safety margin, so the planner can
-    treat the drone as a point.
+    Everything outside the geofence is an obstacle. `blocked` is what the drone's
+    center must not enter: the cartolinas (confirmed and pending) inflated by the
+    drone radius plus the safety margin, so the planner can treat the drone as a
+    point, and the outside of the geofence, not inflated (the center may reach
+    the edge).
 
     The grid also keeps the ground each photo covered (`add_coverage`): the
     drone only flies where its whole inflated footprint has been seen
@@ -94,7 +96,7 @@ class OccupancyGrid:
 
     @property
     def inflation(self) -> float:
-        """Meters around each obstacle the drone's center must stay out of."""
+        """Meters around each cartolina the drone's center must stay out of."""
         return self._inflation
 
     @property
@@ -109,11 +111,12 @@ class OccupancyGrid:
 
     @property
     def blocked(self) -> NDArray[np.bool_]:
-        """Cells the drone's center must not enter: obstacles and pending cells, inflated."""
+        """Cells the drone's center must not enter: confirmed and pending cells,
+        inflated, and the outside of the geofence, not inflated."""
         if self._blocked is None:
-            source = (self.obstacle | self.pending).astype(np.uint8)
+            source = (self._confirmed() | self.pending).astype(np.uint8)
             inflated = cv2.dilate(source, self._disk(), borderType=cv2.BORDER_REPLICATE)
-            self._blocked = np.asarray(inflated, dtype=np.bool_)
+            self._blocked = np.asarray(inflated, dtype=np.bool_) | self._outside
         return self._blocked
 
     def to_log(self) -> dict[str, object]:

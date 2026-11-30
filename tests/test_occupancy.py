@@ -32,12 +32,6 @@ def test_outside_the_fence_is_blocked() -> None:
     assert not grid.is_free(P(100, 0))
 
 
-def test_fence_is_inflated() -> None:
-    grid = grid_with()
-    assert not grid.is_free(P(15, 4.5))
-    assert grid.is_free(P(15, 3.8))
-
-
 def test_obstacle_needs_confirmation() -> None:
     grid = OccupancyGrid(FENCE, CONFIG)
     assert not grid.add_observation(SHEET)
@@ -135,3 +129,10 @@ class TestPending:
         grid.clear_unconfirmed([P(2, -2), P(6, -2), P(6, 2), P(2, 2)], [])
 
         assert not grid.is_free(P(4.25, 0.0), inflated=False)
+
+
+def test_the_track_edge_is_not_inflated() -> None:
+    grid = OccupancyGrid(FENCE, CONFIG)
+    north_max = max(point.north for point in FENCE)
+    assert grid.is_free(P(north_max - 0.1, 0.0))
+    assert not grid.is_free(P(north_max + 0.1, 0.0))

@@ -1,13 +1,18 @@
 """What the mission writes to the flight log, so a run can be rebuilt and debugged.
 
-Two `mission_event`s of the flight log (contract v5), in `mission_core.jsonl`:
+The `mission_event`s of the flight log (contract v5), in `mission_core.jsonl`:
 
 * `mission_config`, once before takeoff: target, track and every setting the
   mission flies with, plus the command line.
 * `mission_snapshot`, at the start and at every change of state, written just
   before the state machine's own `state_transition`: the states, the drone's
   position and heading, the goal and leg, the last plan and flown segment, the
-  landing reason, the photos of the last stop and the whole occupancy grid.
+  landing reason, the photos of the last stop, the whole occupancy grid and
+  `track_clearance`, the distance from the drone's center to the track edge
+  (negative outside the track).
+* `track_edge`, with each snapshot whose drone body (`drone_radius`) touches or
+  crosses the track edge. The planner keeps only the center inside the track,
+  so this is a warning, not a failure.
 
 `mission_delivery.replay` reads them back. Points are `[north, east]` in meters
 from HOME. Reading the drone for a snapshot never stops the mission: a failed
@@ -17,11 +22,14 @@ read is logged as null with the error.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+import cv2
+import numpy as np
 from drone_mission_core import Drone, log_mission_event
 
 from mission_delivery.perception import PhotoRecord
@@ -29,6 +37,8 @@ from mission_delivery.projection import GroundPoint, Pose
 
 if TYPE_CHECKING:
     from mission_delivery.mission import Mission
+
+_logger = logging.getLogger(__name__)
 
 
 def log_config(mission: Mission) -> None:
@@ -54,14 +64,29 @@ def log_snapshot(
     *,
     error: str | None = None,
 ) -> None:
-    drone_state: dict[str, object] = {"position": None, "heading": None}
+    drone_state: dict[str, object] = {"position": None, "heading": None,
+                                      "track_clearance": None}
     try:
         position = drone.get_ned_position()
         drone_state["position"] = {"north": position.north, "east": position.east,
                                    "altitude": position.altitude}
+        clearance = track_clearance(mission.config.track,
+                                    GroundPoint(position.north, position.east))
+        drone_state["track_clearance"] = clearance
         drone_state["heading"] = drone.get_heading()
     except Exception as read_error:  # a snapshot must never stop the mission
         drone_state["read_error"] = repr(read_error)
+    else:
+        if clearance < mission.planner.drone_radius:
+            _logger.warning("drone body on the track edge: center %.2f m from it (%s -> %s)",
+                            clearance, from_state, to_state)
+            log_mission_event("track_edge", {
+                "from": from_state,
+                "to": to_state,
+                "position": drone_state["position"],
+                "track_clearance": clearance,
+                "drone_radius": mission.planner.drone_radius,
+            })
     log_mission_event(
         "mission_snapshot",
         {
@@ -80,6 +105,13 @@ def log_snapshot(
             "grid": mission.grid.to_log(),
         },
     )
+
+
+def track_clearance(track: Sequence[Sequence[float]], point: GroundPoint) -> float:
+    """Distance in meters from `point` to the edge of `track` (corners as north, east):
+    positive inside, negative outside."""
+    contour = np.array([[east, north] for north, east in track], dtype=np.float32)
+    return float(cv2.pointPolygonTest(contour, (point.east, point.north), measureDist=True))
 
 
 def _point(point: GroundPoint) -> list[float]:

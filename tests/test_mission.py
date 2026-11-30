@@ -1,3 +1,4 @@
+import dataclasses
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -265,29 +266,42 @@ def test_a_target_outside_the_track_is_rejected() -> None:
         Mission(target=GroundPoint(north=10.0, east=8.0), detector=FakeDetector(FakeDrone(), []))
 
 
-FIRST_FLIGHT_TRACK = ((1.0, -1.0), (13.0, 5.0), (11.0, 8.0), (-1.0, 1.0))
+NARROW_TRACK = ((-1.5, -1.45), (16.5, -1.45), (16.5, 1.45), (-1.5, 1.45))
 
 
-def test_a_target_near_the_track_edge_is_rejected() -> None:
-    """The first real flight: target 0.22 m inside the edge, landed at the first plan."""
-    config = MissionConfig(track=FIRST_FLIGHT_TRACK)
-    with pytest.raises(ValueError, match=r"target .* too close to the track edge"):
+def test_a_target_near_the_track_edge_is_accepted() -> None:
+    """The track edge has no margin: only the drone's center has to stay inside."""
+    config = MissionConfig(track=NARROW_TRACK)
+    target = GroundPoint(north=16.3, east=1.25)  # 0.2 m from two edges
+
+    mission = Mission(target=target, detector=FakeDetector(FakeDrone(), []), config=config)
+
+    assert mission.grid.is_free(target)
+
+
+def test_home_outside_the_track_is_rejected() -> None:
+    config = MissionConfig(track=((1.0, -1.0), (13.0, -1.0), (13.0, 1.0), (1.0, 1.0)))
+    with pytest.raises(ValueError, match=r"HOME .* outside the track"):
         Mission(
-            target=GroundPoint(north=12.2, east=5.8),
+            target=GroundPoint(north=6.0, east=0.0),
             detector=FakeDetector(FakeDrone(), []),
             config=config,
         )
 
 
-def test_home_on_the_track_edge_is_rejected() -> None:
-    """The first real flight's track passes through HOME: the way back would fail."""
-    config = MissionConfig(track=FIRST_FLIGHT_TRACK)
-    with pytest.raises(ValueError, match=r"HOME .* too close to the track edge"):
-        Mission(
-            target=GroundPoint(north=6.0, east=3.0),
-            detector=FakeDetector(FakeDrone(), []),
-            config=config,
-        )
+def test_a_cartolina_near_the_center_of_a_narrow_track_can_be_passed() -> None:
+    """wide_detour on a 2.9 m track: with the edge free of margin the drone goes around."""
+    config = dataclasses.replace(FAST, track=NARROW_TRACK)
+    drone = FakeDrone()
+    scene = [cartolina(5.0, 0.2)]
+    mission = Mission(target=GroundPoint(15.0, 0.0), detector=FakeDetector(drone, scene),
+                      config=config)
+
+    run(drone, mission)  # type: ignore[arg-type]
+
+    assert drone.servo == [(9, 1400)]
+    assert mission.landing_reason == "back at HOME"
+    assert clearance(drone.flights, scene) > PlannerConfig().drone_radius
 
 
 @pytest.mark.parametrize("track", [["0", "0", "1", "1"], ["0", "0", "1", "1", "2"]])
