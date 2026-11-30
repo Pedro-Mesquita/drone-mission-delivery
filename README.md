@@ -154,6 +154,20 @@ visto, amarelo = área que o planejador evita, laranja = pendente, vermelho = ca
 confirmada, azul = plano, verde = trecho voado, rosa = drone. Um voo de 15 m ida e volta
 gera cerca de 2 MB de log.
 
+### 7. Mapa da missão inteira
+
+Depois do pouso a missão desenha `flight_logs/<run_id>/mission_map.png`: todas as fotos
+projetadas no chão com a pose de cada uma (mosaico visto de cima, norte para cima,
+1 cm por pixel) e, por cima, um painel para a ida e outro para a volta, com o mapa final
+de cada perna (todas as células de 10 cm: inflado, pendente, cartolina), as caixas
+detectadas, todos os planos A*, as paradas, a borda da pista, HOME, alvo e os avisos
+`track_edge`. Se o desenho falhar, a missão só registra o erro. Para redesenhar a partir
+do log:
+
+```bash
+.venv/bin/python -m mission_delivery.replay flight_logs/<run_id> --map
+```
+
 ### Antes do primeiro voo real
 
 - Confira no Pi que o `rpicam-still` funciona (o `/take_photo` da UAV API usa ele).

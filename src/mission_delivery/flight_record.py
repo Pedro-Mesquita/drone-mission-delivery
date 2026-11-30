@@ -83,6 +83,7 @@ def log_snapshot(
             log_mission_event("track_edge", {
                 "from": from_state,
                 "to": to_state,
+                "returning": mission.returning,
                 "position": drone_state["position"],
                 "track_clearance": clearance,
                 "drone_radius": mission.planner.drone_radius,
