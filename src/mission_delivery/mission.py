@@ -15,12 +15,15 @@ import argparse
 import dataclasses
 import logging
 import math
+import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from drone_mission_core import DEFAULT_BASE_URL, Drone, NedPosition, StateMachine
 
+from mission_delivery import mission_map
 from mission_delivery.config import CameraConfig, MissionConfig, PlannerConfig
 from mission_delivery.flight_record import log_config, log_snapshot
 from mission_delivery.occupancy import OccupancyGrid
@@ -264,8 +267,20 @@ def main(argv: Sequence[str] | None = None) -> None:
         detector=ObbDetector(args.model),
         config=config,
     )
-    with Drone(args.base_url) as drone:
-        run(drone, mission)
+    try:
+        with Drone(args.base_url) as drone:
+            run(drone, mission)
+    finally:
+        _save_mission_map()
+
+
+def _save_mission_map() -> None:
+    """Draws the run's `mission_map.png` from the flight log; never raises."""
+    try:
+        run_dir = Path(os.environ["AERORIO_LOG_DIR"]) / os.environ["AERORIO_RUN_ID"]
+        _logger.info("mission map: %s", mission_map.save(run_dir))
+    except Exception:
+        _logger.exception("mission map not drawn")
 
 
 if __name__ == "__main__":

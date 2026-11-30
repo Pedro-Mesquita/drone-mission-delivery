@@ -6,7 +6,7 @@ projected again and added to a fresh grid, the plans are made again, and both
 are checked against what the drone logged. Prints one line per change of
 state; with `--png DIR`, also draws the logged map of every snapshot.
 
-Run: python -m mission_delivery.replay flight_logs/<run_id> [--png DIR]
+Run: python -m mission_delivery.replay flight_logs/<run_id> [--png DIR] [--map]
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from mission_delivery import mission_map
 from mission_delivery.config import CameraConfig, MissionConfig, PlannerConfig
 from mission_delivery.occupancy import OccupancyGrid, from_run_length
 from mission_delivery.perception import record_coverage, record_photo
@@ -233,6 +234,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("run_dir", type=Path, help="flight_logs/<run_id>")
     parser.add_argument("--png", type=Path, help="directory for one map image per snapshot")
+    parser.add_argument("--map", action="store_true",
+                        help=f"draw the whole mission on the photo mosaic, in run_dir/"
+                             f"{mission_map.FILE_NAME}")
     args = parser.parse_args(argv)
 
     config, snapshots = load(args.run_dir)
@@ -251,6 +255,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             name = f"{index:04d}_{s['from'] or 'START'}-{s['to']}.png"
             cv2.imwrite(str(args.png / name), draw(s))
         print(f"maps in {args.png}")
+    if args.map:
+        print(f"mission map: {mission_map.save(args.run_dir)}")
 
 
 if __name__ == "__main__":
