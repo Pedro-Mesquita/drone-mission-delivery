@@ -30,6 +30,7 @@ from mission_delivery.occupancy import OccupancyGrid
 from mission_delivery.perception import Detector, PhotoError, PhotoRecord, observe
 from mission_delivery.planner import plan_path, seen_prefix
 from mission_delivery.projection import Camera, GroundPoint
+from mission_delivery.track import track_clearance, track_problem
 
 _logger = logging.getLogger(__name__)
 
@@ -56,12 +57,23 @@ class Mission:
     landing_reason: str = ""
 
     def __post_init__(self) -> None:
+        """Refuses, before takeoff, a track the mission cannot fly."""
+        problem = track_problem(self.config.track)
+        if problem is not None:
+            raise ValueError(f"track {problem}")
         self.grid = self.empty_grid()
-        # The planner keeps the drone's center inside the track: a target, or HOME for
-        # the way back, outside it would land the drone at the first plan.
+        # The whole drone has to fit inside the track where it takes off, drops the
+        # object and lands; the planner then keeps its center inside the track.
+        radius = self.planner.drone_radius
         for name, point in (("target", self.target), ("HOME", HOME)):
-            if not self.grid.is_free(point):
+            clearance = track_clearance(self.config.track, point)
+            if clearance < 0 or not self.grid.is_free(point):
                 raise ValueError(f"{name} {point} is outside the track")
+            if clearance < radius:
+                raise ValueError(
+                    f"{name} {point} is {clearance:.2f} m from the track edge: the drone "
+                    f"(radius {radius:.2f} m) does not fit there"
+                )
 
     def empty_grid(self) -> OccupancyGrid:
         track = [GroundPoint(north, east) for north, east in self.config.track]

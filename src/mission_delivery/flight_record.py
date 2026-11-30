@@ -28,12 +28,11 @@ import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import cv2
-import numpy as np
 from drone_mission_core import Drone, log_mission_event
 
 from mission_delivery.perception import PhotoRecord
 from mission_delivery.projection import GroundPoint, Pose
+from mission_delivery.track import track_clearance
 
 if TYPE_CHECKING:
     from mission_delivery.mission import Mission
@@ -106,13 +105,6 @@ def log_snapshot(
             "grid": mission.grid.to_log(),
         },
     )
-
-
-def track_clearance(track: Sequence[Sequence[float]], point: GroundPoint) -> float:
-    """Distance in meters from `point` to the edge of `track` (corners as north, east):
-    positive inside, negative outside."""
-    contour = np.array([[east, north] for north, east in track], dtype=np.float32)
-    return float(cv2.pointPolygonTest(contour, (point.east, point.north), measureDist=True))
 
 
 def _point(point: GroundPoint) -> list[float]:

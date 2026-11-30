@@ -269,14 +269,35 @@ def test_a_target_outside_the_track_is_rejected() -> None:
 NARROW_TRACK = ((-1.5, -1.45), (16.5, -1.45), (16.5, 1.45), (-1.5, 1.45))
 
 
-def test_a_target_near_the_track_edge_is_accepted() -> None:
-    """The track edge has no margin: only the drone's center has to stay inside."""
+def test_a_target_where_the_drone_just_fits_is_accepted() -> None:
+    """The track edge has no margin: the drone only has to fit inside the track."""
     config = MissionConfig(track=NARROW_TRACK)
-    target = GroundPoint(north=16.3, east=1.25)  # 0.2 m from two edges
+    target = GroundPoint(north=16.2, east=1.15)  # 0.3 m from two edges, radius 0.28 m
 
     mission = Mission(target=target, detector=FakeDetector(FakeDrone(), []), config=config)
 
     assert mission.grid.is_free(target)
+
+
+@pytest.mark.parametrize(("name", "target", "track"), [
+    ("target", GroundPoint(16.3, 1.25), NARROW_TRACK),  # 0.2 m from the edge
+    # The first real flight: HOME 0.07 m from the edge.
+    ("HOME", GroundPoint(4.96, 8.23),
+     ((-3.84, 2.97), (-1.63, -0.19), (8.88, 0.6), (5.49, 12.06))),
+])
+def test_a_drone_that_does_not_fit_inside_the_track_is_refused(
+    name: str, target: GroundPoint, track: tuple[tuple[float, float], ...]
+) -> None:
+    with pytest.raises(ValueError, match=rf"{name} .* m from the track edge: the drone"):
+        Mission(target=target, detector=FakeDetector(FakeDrone(), []),
+                config=MissionConfig(track=track))
+
+
+def test_a_track_with_crossing_edges_is_refused() -> None:
+    crossed = ((-1.5, -1.45), (16.5, 1.45), (16.5, -1.45), (-1.5, 1.45))
+    with pytest.raises(ValueError, match="track edges 1 and 3 cross"):
+        Mission(target=GroundPoint(15.0, 0.0), detector=FakeDetector(FakeDrone(), []),
+                config=MissionConfig(track=crossed))
 
 
 def test_home_outside_the_track_is_rejected() -> None:
