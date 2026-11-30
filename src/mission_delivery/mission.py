@@ -16,14 +16,15 @@ import dataclasses
 import logging
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from drone_mission_core import DEFAULT_BASE_URL, Drone, NedPosition, StateMachine
 
 from mission_delivery.config import CameraConfig, MissionConfig, PlannerConfig
+from mission_delivery.flight_record import log_config, log_snapshot
 from mission_delivery.occupancy import OccupancyGrid
-from mission_delivery.perception import Detector, PhotoError, observe
+from mission_delivery.perception import Detector, PhotoError, PhotoRecord, observe
 from mission_delivery.planner import plan_path, seen_prefix
 from mission_delivery.projection import Camera, GroundPoint
 
@@ -44,7 +45,10 @@ class Mission:
     camera: Camera = field(default_factory=lambda: Camera(CameraConfig()))
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     returning: bool = False
-    segment: list[GroundPoint] = field(default_factory=list)
+    plan_start: GroundPoint | None = None  # where the last plan started
+    path: list[GroundPoint] = field(default_factory=list)  # last plan, up to the goal
+    segment: list[GroundPoint] = field(default_factory=list)  # part of `path` flown next
+    last_stop: list[PhotoRecord] = field(default_factory=list)
     stops: int = 0
     landing_reason: str = ""
 
@@ -79,8 +83,10 @@ def takeoff(mission: Mission, drone: Drone) -> str:
 def observe_stop(mission: Mission, drone: Drone) -> str:
     _wait_until_stopped(drone, mission.config)
     try:
-        observe(drone, mission.detector, mission.camera, mission.grid, mission.config)
+        mission.last_stop = observe(drone, mission.detector, mission.camera, mission.grid,
+                                    mission.config)
     except PhotoError as error:
+        mission.last_stop = error.photos
         mission.landing_reason = str(error)
         return "LAND"
     mission.stops += 1
@@ -92,6 +98,9 @@ def plan(mission: Mission, drone: Drone) -> str:
     if _distance(here, mission.goal) <= mission.config.waypoint_tolerance:
         return "ARRIVED"
     path = plan_path(mission.grid, here, mission.goal)
+    mission.plan_start = here
+    mission.path = path or []
+    mission.segment = []
     if path is None:
         mission.landing_reason = f"no free path to {mission.goal}"
         return "LAND"
@@ -129,7 +138,11 @@ def land(mission: Mission, drone: Drone) -> str:
 
 
 def run(drone: Drone, mission: Mission) -> None:
-    """Flies `mission`. On an unexpected error it tries to land, then re-raises."""
+    """Flies `mission`. On an unexpected error it tries to land, then re-raises.
+
+    The flight log gets the mission's settings first, then a snapshot of the
+    mission at the start and at every change of state (`flight_record`).
+    """
     machine: StateMachine[Mission] = StateMachine(mission, drone)
     for name, function in (
         ("TAKEOFF", takeoff),
@@ -139,17 +152,34 @@ def run(drone: Drone, mission: Mission) -> None:
         ("ARRIVED", arrived),
         ("LAND", land),
     ):
-        machine.create_state(name, function)
+        machine.create_state(name, _recorded(name, function))
     machine.set_initial_state("TAKEOFF")
+    log_config(mission)
+    log_snapshot(mission, drone, None, "TAKEOFF")
     try:
         machine.run_state_machine()
-    except BaseException:
+    except BaseException as error:
         _logger.exception("mission failed in state %s; landing", machine.current_state)
+        log_snapshot(mission, drone, machine.current_state, "LAND", error=repr(error))
         try:
             drone.land()
         except Exception:
             _logger.exception("landing after the failure also failed")
         raise
+
+
+def _recorded(
+    name: str, function: Callable[[Mission, Drone], str]
+) -> Callable[[Mission, Drone], str]:
+    """`function`, followed by a snapshot whenever it leaves the state `name`."""
+
+    def state(mission: Mission, drone: Drone) -> str:
+        next_state = function(mission, drone)
+        if next_state != name:
+            log_snapshot(mission, drone, name, next_state)
+        return next_state
+
+    return state
 
 
 def _wait_until_stopped(drone: Drone, config: MissionConfig) -> None:

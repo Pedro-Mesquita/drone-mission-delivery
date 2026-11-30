@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
 
@@ -115,6 +116,27 @@ class OccupancyGrid:
             self._blocked = np.asarray(inflated, dtype=np.bool_)
         return self._blocked
 
+    def to_log(self) -> dict[str, object]:
+        """The whole grid as JSON for the flight log.
+
+        Each layer is run-length encoded in row-major order (`run_length`):
+        `hits` (sightings per cell; pending below `confirm_hits`, obstacle from it on),
+        `seen`, `outside` (beyond the geofence) and `blocked` (what the planner avoids).
+        """
+        return {
+            "rows": self.rows,
+            "cols": self.cols,
+            "cell_size": self.cell_size,
+            "north_min": self.north_min,
+            "east_min": self.east_min,
+            "inflation": self._inflation,
+            "confirm_hits": self.config.confirm_hits,
+            "hits": run_length(self._hits),
+            "seen": run_length(self._seen),
+            "outside": run_length(self._outside),
+            "blocked": run_length(self.blocked),
+        }
+
     def cell_of(self, point: GroundPoint) -> Cell | None:
         """Cell containing `point`, or None outside the grid."""
         row = math.floor((point.north - self.north_min) / self.cell_size)
@@ -184,3 +206,21 @@ class OccupancyGrid:
         offsets = np.arange(-radius, radius + 1)
         distance = np.hypot(offsets[:, None], offsets[None, :]) * self.cell_size
         return (distance <= self._inflation).astype(np.uint8)
+
+
+def run_length(layer: NDArray[np.bool_] | NDArray[np.int32]) -> list[list[int]]:
+    """`[[value, count], ...]` over the cells of `layer` in row-major order."""
+    flat = layer.astype(np.int64).ravel()
+    if flat.size == 0:
+        return []
+    starts = np.flatnonzero(np.diff(flat)) + 1
+    bounds = np.concatenate(([0], starts, [flat.size]))
+    return [[int(flat[start]), int(end - start)]
+            for start, end in itertools.pairwise(bounds)]
+
+
+def from_run_length(runs: list[list[int]], shape: tuple[int, int]) -> NDArray[np.int64]:
+    """Inverse of `run_length`."""
+    values = [value for value, _ in runs]
+    counts = [count for _, count in runs]
+    return np.repeat(np.array(values, dtype=np.int64), counts).reshape(shape)

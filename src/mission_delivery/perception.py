@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 import cv2
@@ -24,7 +26,14 @@ class Detector(Protocol):
 
 
 class PhotoError(RuntimeError):
-    """No usable photo after every attempt."""
+    """No usable photo after every attempt.
+
+    `photos` are the photos of the stop taken before the failure, already in the grid.
+    """
+
+    def __init__(self, message: str, photos: list[PhotoRecord] | None = None) -> None:
+        super().__init__(message)
+        self.photos = photos or []
 
 
 def current_pose(drone: Drone) -> Pose:
@@ -39,57 +48,91 @@ def current_pose(drone: Drone) -> Pose:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PhotoRecord:
+    """One photo of a stop: the pose it was projected with and what it showed.
+
+    `corners` are the boxes in pixels of the camera resolution (`CameraConfig`),
+    `polygons` the same boxes on the ground; `confidences` follows the boxes.
+    """
+
+    pose: Pose
+    corners: list[list[tuple[float, float]]]
+    polygons: list[list[GroundPoint]]
+    confidences: list[float]
+
+
 def observe(
     drone: Drone,
     detector: Detector,
     camera: Camera,
     grid: OccupancyGrid,
     config: MissionConfig,
-) -> int:
+) -> list[PhotoRecord]:
     """Takes the photos of one stop and records what they show in `grid`.
 
     Every obstacle box is an observation; the ground the photo covers becomes
-    seen once all photos succeeded. Returns the number of boxes found.
+    seen once all photos succeeded. Returns what each photo showed.
     Raises `PhotoError` when a photo fails `config.photo_attempts` times.
     """
-    boxes = 0
-    first_pose: Pose | None = None
+    photos: list[PhotoRecord] = []
     for index in range(config.photos_per_stop):
-        image, detection = _photo(drone, detector, config, index)
+        try:
+            image, detection = _photo(drone, detector, config, index)
+        except PhotoError as error:
+            raise PhotoError(str(error), photos) from None
         # Read right after each photo: a drone still drifting would put every
         # photo's boxes at a different place if one pose served the whole stop.
         pose = current_pose(drone)
-        first_pose = first_pose or pose
         _logger.info("photo %d at north=%.2f east=%.2f heading=%.0f: %d boxes", index + 1,
                      pose.north, pose.east, math.degrees(pose.yaw), len(detection.boxes))
         scale_x = camera.config.width / image.shape[1]
         scale_y = camera.config.height / image.shape[0]
-        detected = []
+        record = PhotoRecord(pose, [], [], [])
         for box in detection.boxes:
             corners = [(x * scale_x, y * scale_y) for x, y in box.corners]
             polygon = polygon_to_ground(corners, camera, pose)
             if polygon is not None:
-                grid.add_observation(polygon)
-                detected.append(polygon)
-                boxes += 1
-        clear_area = _inner_area(camera, pose, config.clear_border)
-        if clear_area is not None:
-            grid.clear_unconfirmed(clear_area, detected)
-    assert first_pose is not None  # photos_per_stop >= 1
-    pose = first_pose
-    width, height = camera.config.width, camera.config.height
-    footprint = polygon_to_ground([(0, 0), (width, 0), (width, height), (0, height)], camera, pose)
-    if footprint is not None:
-        grid.add_coverage(footprint)
+                record.corners.append(corners)
+                record.polygons.append(list(polygon))
+                record.confidences.append(box.confidence)
+        record_photo(grid, camera, config, pose, record.polygons)
+        photos.append(record)
+    pose = photos[0].pose  # photos_per_stop >= 1
+    record_coverage(grid, camera, pose)
     _logger.info(
         "stop at north=%.2f east=%.2f heading=%.0f: %d boxes in %d photos",
         pose.north,
         pose.east,
         math.degrees(pose.yaw),
-        boxes,
+        sum(len(photo.polygons) for photo in photos),
         config.photos_per_stop,
     )
-    return boxes
+    return photos
+
+
+def record_photo(
+    grid: OccupancyGrid,
+    camera: Camera,
+    config: MissionConfig,
+    pose: Pose,
+    polygons: Sequence[Sequence[GroundPoint]],
+) -> None:
+    """Adds one photo to `grid`: each box is a sighting, and the rest of the
+    photo, away from its edges, clears the pending cells."""
+    for polygon in polygons:
+        grid.add_observation(polygon)
+    clear_area = _inner_area(camera, pose, config.clear_border)
+    if clear_area is not None:
+        grid.clear_unconfirmed(clear_area, polygons)
+
+
+def record_coverage(grid: OccupancyGrid, camera: Camera, pose: Pose) -> None:
+    """Marks the ground shown by a photo taken at `pose` as seen."""
+    width, height = camera.config.width, camera.config.height
+    footprint = polygon_to_ground([(0, 0), (width, 0), (width, height), (0, height)], camera, pose)
+    if footprint is not None:
+        grid.add_coverage(footprint)
 
 
 def _inner_area(camera: Camera, pose: Pose, border: float) -> list[GroundPoint] | None:
