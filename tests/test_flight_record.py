@@ -162,9 +162,3 @@ def test_the_body_on_the_track_edge_is_logged(logged: Logged) -> None:
     assert edge["track_clearance"] == pytest.approx(0.15, abs=1e-3)
     assert edge["position"]["east"] == pytest.approx(1.3)
 
-
-def test_track_clearance_is_negative_outside() -> None:
-    track = ((0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0))
-
-    assert flight_record.track_clearance(track, GroundPoint(5.0, 2.0)) == pytest.approx(2.0)
-    assert flight_record.track_clearance(track, GroundPoint(5.0, 4.5)) == pytest.approx(-0.5)

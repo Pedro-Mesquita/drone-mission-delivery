@@ -106,8 +106,15 @@ a pista precisa ser medida de novo.
 O destino de um ensaio é medido do mesmo jeito: leve o drone até o ponto e use o
 par lido em `--target <NORTE> <LESTE>`. Na prova o destino já é informado como
 `(norte, leste, altitude)` a partir do HOME: basta passar norte e leste (a
-altitude é ignorada). Em qualquer caso o destino precisa estar dentro da pista,
-senão a missão recusa na partida.
+altitude é ignorada).
+
+Antes de decolar, a missão recusa (e não decola):
+
+- `--track` com menos de 3 cantos, cantos repetidos, todos em linha ou bordas que se
+  cruzam. Os cantos são ligados na ordem dada (o último volta ao primeiro); o sentido,
+  horário ou anti-horário, tanto faz.
+- HOME ou destino onde o drone inteiro (raio 0,28 m) não cabe dentro da pista, ou seja,
+  a menos de 0,28 m da borda ou fora dela.
 
 ### 4. Voar (Pi)
 
