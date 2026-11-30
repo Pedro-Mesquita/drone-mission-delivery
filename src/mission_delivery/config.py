@@ -36,7 +36,9 @@ class PlannerConfig:
     cell_size: float = 0.1  # meters
     # Measured: half the 56 cm propeller tip-to-tip diagonal; the gripper stays inside it.
     drone_radius: float = 0.28
-    safety_margin: float = 0.5  # provisional: covers GPS drift and projection error
+    # Around cartolinas only: covers GPS drift and projection error. The track edge has
+    # no margin: the drone's center may reach it (flight_record logs when the body does).
+    safety_margin: float = 0.3
     # Observations of a cell before it counts as an obstacle: 2 of the
     # `MissionConfig.photos_per_stop` photos of a stop.
     confirm_hits: int = 2

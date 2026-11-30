@@ -143,3 +143,28 @@ def test_every_snapshot_can_be_drawn(logged: Logged) -> None:
     for snapshot in snapshots(logged)[:5]:
         image = draw(snapshot)
         assert image.ndim == 3 and image.shape[2] == 3
+
+
+def test_the_body_on_the_track_edge_is_logged(logged: Logged) -> None:
+    track = ((-1.5, -1.45), (16.5, -1.45), (16.5, 1.45), (-1.5, 1.45))
+    mission = Mission(target=GroundPoint(15.0, 0.0), detector=FakeDetector(FakeDrone(), []),
+                      config=MissionConfig(track=track))
+
+    flight_record.log_snapshot(mission, FakeDrone(position=GroundPoint(5.0, 0.0)),  # type: ignore[arg-type]
+                               "FLY", "OBSERVE")
+    flight_record.log_snapshot(mission, FakeDrone(position=GroundPoint(5.0, 1.3)),  # type: ignore[arg-type]
+                               "FLY", "OBSERVE")
+
+    names = [name for name, _ in logged]
+    assert names == ["mission_snapshot", "track_edge", "mission_snapshot"]
+    assert snapshots(logged)[0]["track_clearance"] == pytest.approx(1.45, abs=1e-3)
+    edge = logged[1][1]
+    assert edge["track_clearance"] == pytest.approx(0.15, abs=1e-3)
+    assert edge["position"]["east"] == pytest.approx(1.3)
+
+
+def test_track_clearance_is_negative_outside() -> None:
+    track = ((0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0))
+
+    assert flight_record.track_clearance(track, GroundPoint(5.0, 2.0)) == pytest.approx(2.0)
+    assert flight_record.track_clearance(track, GroundPoint(5.0, 4.5)) == pytest.approx(-0.5)

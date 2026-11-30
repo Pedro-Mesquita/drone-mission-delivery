@@ -32,6 +32,7 @@ AHEAD = 1.5  # meters of track past the target
 WIDTH_STEP = 0.1
 SLACK = 0.2  # meters added to the minimum width or gap for detection error
 MAX_WIDTH = 12.0
+MIN_HALF_WIDTH = 0.35
 
 # Cartolina size range in meters (the real size is not known yet).
 CARTOLINA_LONG = (0.5, 0.7)
@@ -115,9 +116,9 @@ def narrowest(layout: Layout, planner: PlannerConfig | None = None, *,
               at_least: float = 0.0) -> Scenario:
     """The scenario at the smallest width (step `WIDTH_STEP`) that has a path,
     with half width no less than `at_least`."""
-    # Below twice the inflated margin not even an empty track has a path.
     planner = planner or PlannerConfig()
-    first = math.floor(max(2 * planner.inflation_radius, 2 * at_least) / WIDTH_STEP)
+    # The layouts keep their shapes 0.3 m inside each edge.
+    first = math.floor(2 * max(at_least, MIN_HALF_WIDTH) / WIDTH_STEP)
     for step in range(first, round(MAX_WIDTH / WIDTH_STEP) + 1):
         scenario = layout(step * WIDTH_STEP / 2)
         if scenario.has_path(planner):
