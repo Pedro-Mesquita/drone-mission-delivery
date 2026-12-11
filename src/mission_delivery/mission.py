@@ -6,6 +6,11 @@ only over ground already seen; then stops again. At the target it opens
 the gripper and returns to HOME the same way, starting from an empty map,
 where it lands. With no free path, or no usable photo, it lands where it is.
 
+The target and the track are in the UAV API's NED frame, whose origin is where
+the flight controller got its first position (usually where it was switched
+on). HOME is where the drone is when the mission starts: it takes off there,
+must fit inside the track there, and comes back there (`Mission.start_from`).
+
 Run: python -m mission_delivery.mission --target NORTH EAST [ALTITUDE]
 """
 
@@ -34,7 +39,7 @@ from mission_delivery.track import track_clearance, track_problem
 
 _logger = logging.getLogger(__name__)
 
-HOME = GroundPoint(north=0.0, east=0.0)
+HOME = GroundPoint(north=0.0, east=0.0)  # the NED origin, HOME until the mission starts
 
 
 class ArrivalTimeoutError(RuntimeError):
@@ -55,6 +60,7 @@ class Mission:
     last_stop: list[PhotoRecord] = field(default_factory=list)
     stops: int = 0
     landing_reason: str = ""
+    home: GroundPoint = HOME  # the takeoff point, read when the mission starts
 
     def __post_init__(self) -> None:
         """Refuses, before takeoff, a track the mission cannot fly."""
@@ -62,18 +68,27 @@ class Mission:
         if problem is not None:
             raise ValueError(f"track {problem}")
         self.grid = self.empty_grid()
+        self._check_fits("target", self.target)
+
+    def start_from(self, here: GroundPoint) -> None:
+        """Takes `here`, where the drone is before takeoff, as HOME. Refuses to
+        start if the drone does not fit inside the track there: it may have been
+        set down away from the track, or switched on elsewhere."""
+        self._check_fits("HOME", here)
+        self.home = here
+
+    def _check_fits(self, name: str, point: GroundPoint) -> None:
         # The whole drone has to fit inside the track where it takes off, drops the
         # object and lands; the planner then keeps its center inside the track.
         radius = self.planner.drone_radius
-        for name, point in (("target", self.target), ("HOME", HOME)):
-            clearance = track_clearance(self.config.track, point)
-            if clearance < 0 or not self.grid.is_free(point):
-                raise ValueError(f"{name} {point} is outside the track")
-            if clearance < radius:
-                raise ValueError(
-                    f"{name} {point} is {clearance:.2f} m from the track edge: the drone "
-                    f"(radius {radius:.2f} m) does not fit there"
-                )
+        clearance = track_clearance(self.config.track, point)
+        if clearance < 0 or not self.grid.is_free(point):
+            raise ValueError(f"{name} {point} is outside the track")
+        if clearance < radius:
+            raise ValueError(
+                f"{name} {point} is {clearance:.2f} m from the track edge: the drone "
+                f"(radius {radius:.2f} m) does not fit there"
+            )
 
     def empty_grid(self) -> OccupancyGrid:
         track = [GroundPoint(north, east) for north, east in self.config.track]
@@ -81,7 +96,7 @@ class Mission:
 
     @property
     def goal(self) -> GroundPoint:
-        return HOME if self.returning else self.target
+        return self.home if self.returning else self.target
 
 
 def takeoff(mission: Mission, drone: Drone) -> str:
@@ -164,6 +179,8 @@ def run(drone: Drone, mission: Mission) -> None:
     ):
         machine.create_state(name, _recorded(name, function))
     machine.set_initial_state("TAKEOFF")
+    # Before arming: a drone that does not fit inside the track never takes off.
+    mission.start_from(_ground(drone.get_ned_position()))
     log_config(mission)
     log_snapshot(mission, drone, None, "TAKEOFF")
     try:
@@ -249,14 +266,14 @@ def main(argv: Sequence[str] | None = None) -> None:
         type=float,
         required=True,
         metavar="METERS",
-        help="NORTH EAST [ALTITUDE] from HOME; the altitude is ignored",
+        help="NORTH EAST [ALTITUDE] in the UAV API NED frame; the altitude is ignored",
     )
     parser.add_argument(
         "--track",
         nargs="+",
         type=float,
         metavar="METERS",
-        help="geofence as NORTH EAST pairs from HOME, 3 or more corners "
+        help="geofence as NORTH EAST pairs in the UAV API NED frame, 3 or more corners "
         "(default: MissionConfig.track)",
     )
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="UAV API address")

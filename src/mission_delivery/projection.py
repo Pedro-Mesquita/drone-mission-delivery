@@ -16,7 +16,7 @@ _MIN_DOWNWARD = 1e-9
 
 @dataclass(frozen=True, slots=True)
 class GroundPoint:
-    """A point on the ground, in meters from the NED origin (HOME)."""
+    """A point on the ground, in meters north and east of the NED origin."""
 
     north: float
     east: float
@@ -49,9 +49,12 @@ class Camera:
 
     def ray_body(self, u: float, v: float) -> NDArray[np.float64]:
         """Ray through pixel (u, v) in the body FRD frame (not normalized)."""
-        right = (u - self.cx) / self.focal
-        back = (v - self.cy) / self.focal
-        return np.array([-back, right, 1.0])
+        up = -(v - self.cy) / self.focal  # towards the image top
+        right = (u - self.cx) / self.focal  # towards the image right
+        # The image top points `image_top_angle` clockwise from the nose.
+        angle = math.radians(self.config.image_top_angle)
+        cos, sin = math.cos(angle), math.sin(angle)
+        return np.array([up * cos - right * sin, up * sin + right * cos, 1.0])
 
 
 def body_to_ned(pose: Pose) -> NDArray[np.float64]:

@@ -69,7 +69,7 @@ def load(run_dir: Path) -> tuple[Payload, list[Payload]]:
 def replay(config: Payload, snapshots: Sequence[Payload]) -> Replay:
     mission = _mission_config(config)
     planner = PlannerConfig(**config["planner"])
-    camera = Camera(CameraConfig(**config["camera"]))
+    camera = Camera(CameraConfig.from_log(config["camera"]))
     track = [GroundPoint(north, east) for north, east in mission.track]
     grid = OccupancyGrid(track, planner)
     steps = []

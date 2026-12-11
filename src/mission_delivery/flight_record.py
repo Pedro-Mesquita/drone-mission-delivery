@@ -47,6 +47,7 @@ def log_config(mission: Mission) -> None:
             "argv": sys.argv,
             "target": _point(mission.target),
             "track": [list(corner) for corner in mission.config.track],
+            "home": _point(mission.home),
             "mission": dataclasses.asdict(mission.config),
             "planner": dataclasses.asdict(mission.planner),
             "camera": dataclasses.asdict(mission.camera.config),

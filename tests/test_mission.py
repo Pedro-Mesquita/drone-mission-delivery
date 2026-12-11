@@ -16,7 +16,10 @@ from mission_delivery.occupancy import OccupancyGrid
 from mission_delivery.perception import observe
 from mission_delivery.projection import Camera, GroundPoint
 
+# Mounted like the real drone's camera (image top towards its right side).
 CAMERA = Camera(CameraConfig(offset_forward=0.0, offset_right=0.0))
+# Ground ahead of the nose in a photo from 4 m.
+FORWARD_REACH = 4.0 * (CAMERA.config.width / 2) / CAMERA.focal
 FAST = MissionConfig(poll_interval=0.0, gripper_open_wait=0.0, settle_timeout=0.0,
                      settle_hold=0.0)
 TARGET = GroundPoint(north=28.0, east=0.0)
@@ -56,9 +59,10 @@ class FakeDrone:
     photos: int = 0
     fail_go_to: bool = False
     drift_per_photo: float = 0.0  # meters north the drone moves while taking each photo
+    armed: bool = False
 
     def arm(self) -> None:
-        pass
+        self.armed = True
 
     def takeoff(self, altitude: int) -> None:
         self.altitude = float(altitude)
@@ -128,9 +132,13 @@ class FakeDetector:
         d_north, d_east = point.north - drone.position.north, point.east - drone.position.east
         forward = d_north * math.cos(yaw) + d_east * math.sin(yaw)
         right = -d_north * math.sin(yaw) + d_east * math.cos(yaw)
+        # Towards the image top and right, which are turned from the nose.
+        turn = math.radians(CAMERA.config.image_top_angle)
+        up = forward * math.cos(turn) + right * math.sin(turn)
+        image_right = -forward * math.sin(turn) + right * math.cos(turn)
         return (
-            CAMERA.cx + CAMERA.focal * right / drone.altitude,
-            CAMERA.cy - CAMERA.focal * forward / drone.altitude,
+            CAMERA.cx + CAMERA.focal * image_right / drone.altitude,
+            CAMERA.cy - CAMERA.focal * up / drone.altitude,
         )
 
 
@@ -185,6 +193,28 @@ def test_reference_track_is_flown_without_crossing_a_cartolina() -> None:
     assert math.hypot(dropped_at.north - TARGET.north, dropped_at.east - TARGET.east) <= 0.3
 
 
+def test_the_drone_comes_back_where_it_took_off_away_from_the_ned_origin() -> None:
+    """Switched on elsewhere and carried: HOME is where the mission starts, not
+    the NED origin. The track and target stay where they were given."""
+    start = GroundPoint(25.0, -15.0)
+    scene = [[GroundPoint(p.north + start.north, p.east + start.east) for p in polygon]
+             for polygon in REFERENCE]
+    target = GroundPoint(TARGET.north + start.north, TARGET.east + start.east)
+    track = tuple((north + start.north, east + start.east) for north, east in FAST.track)
+    drone = FakeDrone(position=start)
+    mission = Mission(target=target, detector=FakeDetector(drone, scene),
+                      config=dataclasses.replace(FAST, track=track))
+
+    run(drone, mission)  # type: ignore[arg-type]
+
+    assert mission.home == start
+    assert drone.servo == [(9, 1400)]
+    assert clearance(drone.flights, scene) > PlannerConfig().drone_radius
+    assert drone.landed_at is not None
+    assert math.hypot(drone.landed_at.north - start.north,
+                      drone.landed_at.east - start.east) <= FAST.waypoint_tolerance
+
+
 def test_the_heading_is_taken_into_account() -> None:
     drone, _ = fly_mission(REFERENCE, heading=37.0)
 
@@ -195,27 +225,25 @@ def test_the_heading_is_taken_into_account() -> None:
 def test_the_drone_only_flies_over_ground_already_seen() -> None:
     drone, mission = fly_mission([])
 
-    forward_reach = 4.0 * (CAMERA.config.height / 2) / CAMERA.focal
     arrival = next(i for i, (_, end) in enumerate(drone.flights)
                    if math.hypot(end.north - TARGET.north, end.east - TARGET.east) <= 0.3)
     outbound = drone.flights[: arrival + 1]
     longest = max(math.hypot(end.north - start.north, end.east - start.east)
                   for start, end in outbound)
-    assert longest < forward_reach
-    assert mission.stops > TARGET.north / forward_reach
+    assert longest < FORWARD_REACH
+    assert mission.stops > TARGET.north / FORWARD_REACH
 
 
 def test_the_way_back_is_photographed_again_from_an_empty_map() -> None:
     drone, _ = fly_mission([])
 
-    forward_reach = 4.0 * (CAMERA.config.height / 2) / CAMERA.focal
     arrival = next(i for i, (_, end) in enumerate(drone.flights)
                    if math.hypot(end.north - TARGET.north, end.east - TARGET.east) <= 0.3)
     inbound = drone.flights[arrival + 1:]
     longest = max(math.hypot(end.north - start.north, end.east - start.east)
                   for start, end in inbound)
-    assert longest < forward_reach
-    assert len(inbound) > TARGET.north / forward_reach
+    assert longest < FORWARD_REACH
+    assert len(inbound) > TARGET.north / FORWARD_REACH
     assert drone.servo == [(9, 1400)]
 
 
@@ -279,18 +307,23 @@ def test_a_target_where_the_drone_just_fits_is_accepted() -> None:
     assert mission.grid.is_free(target)
 
 
-@pytest.mark.parametrize(("name", "target", "track"), [
-    ("target", GroundPoint(16.3, 1.25), NARROW_TRACK),  # 0.2 m from the edge
-    # The first real flight: HOME 0.07 m from the edge.
-    ("HOME", GroundPoint(4.96, 8.23),
-     ((-3.84, 2.97), (-1.63, -0.19), (8.88, 0.6), (5.49, 12.06))),
-])
-def test_a_drone_that_does_not_fit_inside_the_track_is_refused(
-    name: str, target: GroundPoint, track: tuple[tuple[float, float], ...]
-) -> None:
-    with pytest.raises(ValueError, match=rf"{name} .* m from the track edge: the drone"):
+def test_a_target_where_the_drone_does_not_fit_is_refused() -> None:
+    target = GroundPoint(16.3, 1.25)  # 0.2 m from the edge
+    with pytest.raises(ValueError, match=r"target .* m from the track edge: the drone"):
         Mission(target=target, detector=FakeDetector(FakeDrone(), []),
-                config=MissionConfig(track=track))
+                config=MissionConfig(track=NARROW_TRACK))
+
+
+def test_a_drone_that_does_not_fit_where_it_takes_off_never_arms() -> None:
+    """The first real flight: HOME 0.07 m from the edge."""
+    track = ((-3.84, 2.97), (-1.63, -0.19), (8.88, 0.6), (5.49, 12.06))
+    drone = FakeDrone()
+    mission = Mission(target=GroundPoint(4.96, 8.23), detector=FakeDetector(drone, []),
+                      config=dataclasses.replace(FAST, track=track))
+
+    with pytest.raises(ValueError, match=r"HOME .* m from the track edge: the drone"):
+        run(drone, mission)  # type: ignore[arg-type]
+    assert not drone.armed
 
 
 def test_a_track_with_crossing_edges_is_refused() -> None:
@@ -300,14 +333,19 @@ def test_a_track_with_crossing_edges_is_refused() -> None:
                 config=MissionConfig(track=crossed))
 
 
-def test_home_outside_the_track_is_rejected() -> None:
+@pytest.mark.parametrize("position", [
+    GroundPoint(0.0, 0.0),  # switched on where planned, but the track was given elsewhere
+    GroundPoint(25.0, -15.0),  # switched on far away and not carried to the track
+])
+def test_a_drone_outside_the_track_never_arms(position: GroundPoint) -> None:
     config = MissionConfig(track=((1.0, -1.0), (13.0, -1.0), (13.0, 1.0), (1.0, 1.0)))
+    drone = FakeDrone(position=position)
+    mission = Mission(target=GroundPoint(6.0, 0.0), detector=FakeDetector(drone, []),
+                      config=dataclasses.replace(FAST, track=config.track))
+
     with pytest.raises(ValueError, match=r"HOME .* outside the track"):
-        Mission(
-            target=GroundPoint(north=6.0, east=0.0),
-            detector=FakeDetector(FakeDrone(), []),
-            config=config,
-        )
+        run(drone, mission)  # type: ignore[arg-type]
+    assert not drone.armed
 
 
 def test_a_cartolina_near_the_center_of_a_narrow_track_can_be_passed() -> None:

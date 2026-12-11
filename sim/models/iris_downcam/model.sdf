@@ -2,7 +2,8 @@
 <sdf version="1.9">
   <!--
     The ArduPilot iris with a camera fixed under the body, looking down.
-    Image top = nose, image right = right side, like the real drone.
+    Image top = right side, nose at the image left, like the real drone
+    (CameraConfig.image_top_angle = 90).
     Camera Module 3 settings: 1280x720, horizontal FOV 66 degrees.
   -->
   <model name="iris_downcam">
@@ -12,7 +13,8 @@
     </include>
 
     <link name="camera_link">
-      <pose>0 0 -0.08 0 1.5708 0</pose>
+      <!-- Pitch: looking down. Yaw -90 degrees (the model is FLU): image top to the right. -->
+      <pose>0 0 -0.08 0 1.5708 -1.5708</pose>
       <inertial>
         <mass>0.01</mass>
         <inertia>
@@ -26,6 +28,9 @@
         <topic>mission/cam</topic>
         <camera>
           <horizontal_fov>1.1519</horizontal_fov>
+          <!-- All but bit 1: visuals flagged only with bit 1 (the painted track
+               edges of make_world.py) show in the Gazebo window, not in the photos. -->
+          <visibility_mask>4294967293</visibility_mask>
           <image>
             <width>1280</width>
             <height>720</height>

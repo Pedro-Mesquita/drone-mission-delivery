@@ -88,7 +88,7 @@ def render(run_dir: Path, *, cm_per_pixel: float = CM_PER_PIXEL) -> Image:
     config = configs[0]
     snapshots = [p["payload"] for p in payloads if p["name"] == "mission_snapshot"]
     warnings = [p["payload"] for p in payloads if p["name"] == "track_edge"]
-    camera = Camera(CameraConfig(**config["camera"]))
+    camera = Camera(CameraConfig.from_log(config["camera"]))
     photos = _photos(snapshots, _input_images(run_dir))
     canvas = _Canvas(config, snapshots, cm_per_pixel)
     mosaic = canvas.mosaic(photos, camera)
@@ -125,6 +125,12 @@ def _legend(width: int) -> Image:
 
 
 # ---------------------------------------------------------------- log
+
+
+def _home(config: Payload) -> list[float]:
+    """HOME in the UAV API's NED frame; logs before `home` was logged had it at 0, 0."""
+    home: list[float] = config.get("home", [0.0, 0.0])
+    return home
 
 
 def _events(path: Path) -> list[Payload]:
@@ -179,8 +185,9 @@ class _Canvas:
 
     def __init__(self, config: Payload, snapshots: Sequence[Payload],
                  cm_per_pixel: float) -> None:
-        norths = [north for north, _ in config["track"]] + [0.0, config["target"][0]]
-        easts = [east for _, east in config["track"]] + [0.0, config["target"][1]]
+        home = _home(config)
+        norths = [north for north, _ in config["track"]] + [home[0], config["target"][0]]
+        easts = [east for _, east in config["track"]] + [home[1], config["target"][1]]
         for snapshot in snapshots:
             if snapshot["position"] is not None:
                 norths.append(snapshot["position"]["north"])
@@ -245,7 +252,7 @@ class _Canvas:
                 position = warning["position"]
                 cv2.drawMarker(image, self.point(position["north"], position["east"]),
                                _EDGE_WARNING, cv2.MARKER_TILTED_CROSS, 18, 3)
-        cv2.drawMarker(image, self.point(0.0, 0.0), _HOME, cv2.MARKER_SQUARE, 22, 3)
+        cv2.drawMarker(image, self.point(*_home(config)), _HOME, cv2.MARKER_SQUARE, 22, 3)
         cv2.drawMarker(image, self.point(*config["target"]), _TARGET, cv2.MARKER_STAR, 26, 2)
         return np.vstack([self._header(leg, last, run_id), image])
 

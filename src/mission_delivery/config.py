@@ -14,9 +14,12 @@ from dataclasses import dataclass
 class CameraConfig:
     """Downward-facing pinhole camera.
 
-    Mounting: optical axis along the drone's body down axis, image top towards
-    the drone's nose and image right towards its right side. `offset_forward`
-    and `offset_right` place the lens relative to the drone's center, in meters.
+    Mounting: optical axis along the drone's body down axis. `image_top_angle`
+    is where the image top points, in degrees clockwise from the drone's nose
+    seen from above: 0 puts the image top towards the nose and the image right
+    towards its right side; 90 puts the image top towards the right side and
+    the nose at the image left. `offset_forward` and `offset_right` place the
+    lens relative to the drone's center, in meters.
     """
 
     # Raspberry Pi Camera Module 3 (IMX708, standard lens), captured by /take_photo
@@ -27,6 +30,13 @@ class CameraConfig:
     hfov: float = math.radians(66.0)
     offset_forward: float = -0.12  # measured: lens 12 cm behind the center
     offset_right: float = 0.015  # measured: lens 1.5 cm right of the center
+    # Measured on a real photo: the nose shows at the image left.
+    image_top_angle: float = 90.0
+
+    @classmethod
+    def from_log(cls, logged: dict[str, object]) -> CameraConfig:
+        """The camera of a flight log; logs older than `image_top_angle` had 0."""
+        return cls(**{"image_top_angle": 0.0, **logged})  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True, slots=True)
