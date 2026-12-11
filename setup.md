@@ -8,12 +8,13 @@ ao Raspberry do drone. Detalhes e explicações estão no README.
 ```bash
 cd drone-mission-delivery
 git pull
-ls models/ground-obstacle-v2.onnx                 # o modelo precisa estar aqui
 ssh <usuario>@<ip-do-pi> python3 --version        # ex.: Python 3.11.2 → use 3.11
-pi/deploy.sh --pack 3.11                          # empacota tudo para instalar sem internet
+pi/deploy.sh --pack 3.11                          # baixa o modelo e empacota tudo para instalar sem internet
 ```
 
-Se o notebook tiver internet no campo, o `--pack` é opcional: o passo 1 empacota sozinho.
+O `--pack` baixa o modelo `.onnx` da Release do GitHub para `models/` se ele ainda não
+estiver lá. Se o notebook tiver internet no campo, o `--pack` é opcional: o passo 1 faz
+o mesmo sozinho.
 
 ## 1. Levar a missão para o Pi e instalar (notebook)
 
@@ -23,8 +24,8 @@ Notebook e Pi na mesma rede, Pi ligado:
 pi/deploy.sh <usuario>@<ip-do-pi>
 ```
 
-- Copia a pasta para `~/drone-mission-delivery` no Pi, instala tudo num `.venv` e roda o
-  modelo uma vez (mostra o tempo por foto).
+- Copia a pasta (com o modelo) para `~/drone-mission-delivery` no Pi, instala tudo num
+  `.venv` e roda o modelo uma vez (mostra o tempo por foto).
 - Rode de novo a cada mudança de código: se só o código mudou, ele apenas copia.
 - Precisa de Raspberry Pi OS 64 bits. A UAV API não é instalada nem alterada.
 - Se ele pedir `pi/deploy.sh --pack <versão>`, faltou empacotar com internet (passo 0).

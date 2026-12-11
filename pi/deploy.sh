@@ -5,7 +5,8 @@
 #   pi/deploy.sh --pack PYTHON       only packs, for the Pi's Python (e.g. 3.11);
 #                                    no Pi needed, for a PC that will be offline
 #
-# 1. Asks the Pi for its Python version.
+# 1. Asks the Pi for its Python version, and downloads the .onnx model
+#    (MissionConfig.model_path) from the GitHub Release if it is not in models/.
 # 2. Packs again (pi/pack.sh, needs internet) only if pi/wheels is missing or was
 #    made for another Python, another pyproject.toml or another commit of the
 #    team libraries (their git references, e.g. develop). With no internet it
@@ -18,6 +19,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 STAMP=pi/wheels/STAMP
+# The model's Release is named after the file: <RELEASES>/<name>/<name>.onnx
+RELEASES=https://github.com/Pedro-Mesquita/drone-mission-delivery/releases/download
 USAGE="usage: pi/deploy.sh USER@HOST [DIR]  |  pi/deploy.sh --pack PYTHON"
 fail() { echo "deploy: $*" >&2; exit 1; }
 
@@ -31,6 +34,18 @@ else
     || fail "cannot run python3 on $TARGET over SSH"
   echo "deploy: $TARGET has Python $python"
 fi
+
+model=$(sed -n 's/^ *model_path: str = "\(.*\)"$/\1/p' src/mission_delivery/config.py)
+[[ -n "$model" ]] || fail "model_path not found in src/mission_delivery/config.py"
+if [[ ! -f "$model" ]]; then
+  name=$(basename "$model" .onnx)
+  echo "deploy: downloading $model from the Release $name"
+  mkdir -p "$(dirname "$model")"
+  curl -fL# --connect-timeout 10 -o "$model.part" "$RELEASES/$name/$name.onnx" \
+    || { rm -f "$model.part"; fail "$model is missing and could not be downloaded (no internet?): download it where there is internet (setup.md, step 0)"; }
+  mv "$model.part" "$model"
+fi
+echo "deploy: model $model"
 
 # What the wheels are made from; a change in any line means packing again.
 # First the local part, then the libraries' commits, which need internet.
