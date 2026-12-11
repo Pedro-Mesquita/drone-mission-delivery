@@ -48,33 +48,41 @@ A missão roda no próprio Pi; o PC só prepara os pacotes, copia o repositório
 acompanha pela SSH. O Pi não precisa de internet nem de acesso aos repositórios
 da equipe. Nos comandos, `<usuario>@<ip-do-pi>` é o acesso SSH ao Pi.
 
-### 1. Empacotar (PC, com internet)
+### 1. Instalar ou atualizar (PC, com internet)
 
 Na `main`, com o `.onnx` em `models/` (ver Modelo) e acesso SSH à `puc-aerorio`
-(as libs são montadas a partir da `develop`):
+(as libs são montadas a partir da `develop`), um comando faz tudo:
+
+```bash
+pi/deploy.sh <usuario>@<ip-do-pi>
+```
+
+Ele pergunta ao Pi a versão do Python, empacota em `pi/wheels/` tudo o que a
+missão usa compilado para ARM 64 bits (`pi/pack.sh`, só quando a `develop` das
+libs, o `pyproject.toml` ou o Python do Pi mudaram), copia o repositório para
+`~/drone-mission-delivery` no Pi e roda lá o `pi/setup.sh` (só quando os pacotes
+mudaram). O `setup.sh` cria o `.venv`, instala tudo sem internet e roda o modelo
+uma vez, mostrando o tempo por foto. Precisa de Raspberry Pi OS 64 bits. A UAV
+API não é instalada. Rode o mesmo comando a cada mudança; se só o código da
+missão mudou, ele apenas copia. Para forçar o empacotamento, apague `pi/wheels/`.
+
+Sem internet no campo: empacote antes, onde houver internet, com a versão do
+Python do Pi (não precisa do Pi). No campo o `deploy.sh` usa esses pacotes e
+avisa que não conferiu a `develop`.
+
+```bash
+pi/deploy.sh --pack 3.11          # antes, com internet
+pi/deploy.sh <usuario>@<ip-do-pi> # no campo, sem internet
+```
+
+### 2. Passo a passo (o que o `deploy.sh` faz)
 
 ```bash
 ssh <usuario>@<ip-do-pi> python3 --version   # ex.: Python 3.11.2 → 3.11
 pi/pack.sh 3.11
-```
-
-Isso baixa para `pi/wheels/` tudo o que a missão usa, compilado para ARM 64 bits.
-Rode de novo quando as libs ou as dependências mudarem.
-
-### 2. Copiar e instalar (Pi, sem internet)
-
-```bash
 rsync -a --exclude .venv --exclude flight_logs --exclude sim ./ <usuario>@<ip-do-pi>:drone-mission-delivery/
 ssh <usuario>@<ip-do-pi> drone-mission-delivery/pi/setup.sh
 ```
-
-(`scp -r` também serve, mas copia o `.venv` e os logs do PC à toa.) O `setup.sh`
-cria o `.venv`, instala tudo de `pi/wheels/` e roda o modelo uma vez, mostrando o
-tempo por foto. Precisa de Raspberry Pi OS 64 bits e do mesmo Python usado no
-`pack.sh`. A UAV API não é instalada por ele.
-
-A instalação é editável: se só o código da missão mudou, basta o `rsync`; o
-`setup.sh` só precisa rodar de novo quando `pi/wheels/` mudar.
 
 ### 3. Medir a pista e o destino (campo)
 
