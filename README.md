@@ -44,6 +44,8 @@ Nas fotos 1280×720 ele acha as mesmas caixas que o `.pt`.
 
 ## Raspberry Pi
 
+Guia direto para o campo, com as distâncias mínimas da pista: [`setup.md`](setup.md).
+
 A missão roda no próprio Pi; o PC só prepara os pacotes, copia o repositório e
 acompanha pela SSH. O Pi não precisa de internet nem de acesso aos repositórios
 da equipe. Nos comandos, `<usuario>@<ip-do-pi>` é o acesso SSH ao Pi.
@@ -86,43 +88,43 @@ ssh <usuario>@<ip-do-pi> drone-mission-delivery/pi/setup.sh
 
 ### 3. Medir a pista e o destino (campo)
 
-Os cantos do `--track` são medidos com o próprio drone, já em metros norte/leste
-a partir do HOME, no mesmo GPS usado no voo:
+Os cantos do `--track` e o `--target` são medidos com o próprio drone, no mesmo
+referencial em que ele voa (norte/leste da UAV API, com origem onde o GPS fixou
+depois de ligado):
 
-1. Ligue o drone **no ponto de decolagem**, desarmado, e espere o GPS fixar. A
-   origem norte/leste é onde o EKF pega o GPS, normalmente onde o drone foi
-   ligado: ligue sempre nesse ponto, na medição e no voo.
-2. Com a UAV API rodando, leve o drone na mão até cada canto da pista, na ordem
-   em que se percorre a borda, e leia a posição no Pi:
+1. Ligue o drone (em qualquer lugar), espere o GPS fixar e deixe a UAV API rodando.
+2. No Pi, rode o coletor e siga as perguntas:
 
    ```bash
-   .venv/bin/python - <<'PY'
-   from drone_mission_core import Drone
-   with Drone() as drone:
-       position = drone.get_ned_position()
-       print(f"{position.north:.1f} {position.east:.1f}")
-   PY
+   cd drone-mission-delivery
+   .venv/bin/python -m mission_delivery.points      # --base-url se a API não for a padrão
    ```
 
-3. Junte os pares no `--track` (ou em `MissionConfig.track`, no `config.py`):
-   `--track N1 E1 N2 E2 N3 E3 N4 E4`.
+   Leve o drone na mão até cada um dos 4 cantos da pista, **na ordem em que se
+   percorre a borda** (horário ou anti-horário), e por último até o destino,
+   apertando Enter em cada ponto. `r` + Enter refaz o ponto anterior.
+3. No fim ele confere os pontos como a missão confere antes de decolar (cantos
+   repetidos, em linha ou fora de ordem; destino fora da pista ou a menos de 0,28 m
+   da borda) e, se algo estiver errado, pergunta a partir de qual ponto refazer.
+   Com os pontos certos, imprime o comando da missão pronto e o salva em
+   `points/<data>_<hora>.txt`.
 
-Leia cada canto mais de uma vez: valores que variam muito indicam GPS ainda
-instável. Se o drone for desligado e religado em outro lugar, a origem muda e
-a pista precisa ser medida de novo.
+**Não desligue nem troque a bateria do drone entre medir e voar**: a origem das
+coordenadas muda e os pontos deixam de valer. Se isso acontecer, meça de novo.
 
-O destino de um ensaio é medido do mesmo jeito: leve o drone até o ponto e use o
-par lido em `--target <NORTE> <LESTE>`. Na prova o destino já é informado como
-`(norte, leste, altitude)` a partir do HOME: basta passar norte e leste (a
-altitude é ignorada).
+Na prova o destino já é informado como `(norte, leste, altitude)` a partir do HOME
+(o ponto de decolagem). Como `--target` usa a origem da UAV API, esses valores só
+valem direto se o drone for **ligado no próprio ponto de decolagem** (aí as duas
+origens coincidem): nesse caso troque o `--target` do comando por eles (a altitude é
+ignorada).
 
 Antes de decolar, a missão recusa (e não decola):
 
 - `--track` com menos de 3 cantos, cantos repetidos, todos em linha ou bordas que se
   cruzam. Os cantos são ligados na ordem dada (o último volta ao primeiro); o sentido,
   horário ou anti-horário, tanto faz.
-- HOME ou destino onde o drone inteiro (raio 0,28 m) não cabe dentro da pista, ou seja,
-  a menos de 0,28 m da borda ou fora dela.
+- Destino ou posição do drone ao iniciar a missão (o HOME) onde o drone inteiro
+  (raio 0,28 m) não cabe dentro da pista, ou seja, a menos de 0,28 m da borda ou fora dela.
 
 ### 4. Voar (Pi)
 

@@ -27,6 +27,9 @@ Thumbs.db
 # Flight logs
 flight_logs/
 
+# Track and target measured on the field (python -m mission_delivery.points)
+points/
+
 # Modelos treinados (distribuídos via Release do GitHub)
 models/*.pt
 models/*.onnx
