@@ -15,6 +15,7 @@ Scenarios meant to have no path are checked the same way, without slack.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from mission_delivery.config import PlannerConfig
 from mission_delivery.occupancy import OccupancyGrid
 from mission_delivery.planner import plan_path
 from mission_delivery.projection import GroundPoint
+from mission_delivery.track import track_clearance
 
 BEHIND = 1.5  # meters of track behind the takeoff point
 LENGTH = 15.0  # meters from the takeoff point to the target
@@ -88,24 +90,82 @@ class Scenario:
     target_east: float = 0.0
     # Direction the sunlight travels (ENU); None keeps the world's default.
     sun: tuple[float, float, float] | None = None
+    # Track heading, degrees clockwise from north, turned about HOME (see `rotated`).
+    rotation: float = 0.0
+    # Track moved away from HOME after the rotation, NED meters (see `shifted`).
+    shift: GroundPoint = field(default_factory=lambda: GroundPoint(0.0, 0.0))
+    # Draws the track edges, seen in the Gazebo window but not by the drone camera.
+    edge_lines: bool = False
+    # Where HOME is in the Gazebo world (north, east): the whole scene is built there.
+    world_offset: tuple[float, float] = (0.0, 0.0)
+    # Where the drone is switched on, NED meters from HOME. Not (0, 0): it is
+    # moved to HOME before the mission (sim/move_drone.py), so the origin of the
+    # NED frame (where the EKF got its first position) is not where it takes off.
+    spawn: GroundPoint = field(default_factory=lambda: GroundPoint(0.0, 0.0))
 
     @property
     def target(self) -> GroundPoint:
-        return GroundPoint(LENGTH, self.target_east)
+        return self._place(GroundPoint(LENGTH, self.target_east))
 
     @property
     def track(self) -> list[GroundPoint]:
         w = self.half_width
-        return [GroundPoint(-BEHIND, -w), GroundPoint(LENGTH + AHEAD, -w),
-                GroundPoint(LENGTH + AHEAD, w), GroundPoint(-BEHIND, w)]
+        corners = [GroundPoint(-BEHIND, -w), GroundPoint(LENGTH + AHEAD, -w),
+                   GroundPoint(LENGTH + AHEAD, w), GroundPoint(-BEHIND, w)]
+        return [self._place(point) for point in corners]
+
+    def _place(self, point: GroundPoint) -> GroundPoint:
+        turned = _turn(point, self.rotation)
+        return GroundPoint(turned.north + self.shift.north, turned.east + self.shift.east)
 
     def has_path(self, planner: PlannerConfig | None = None) -> bool:
         planner = planner or PlannerConfig()
+        # The mission refuses to take off unless the whole drone fits inside the
+        # track at HOME and at the target (Mission.__post_init__).
+        corners = [(p.north, p.east) for p in self.track]
+        if any(track_clearance(corners, point) < planner.drone_radius
+               for point in (GroundPoint(0.0, 0.0), self.target)):
+            return False
         grid = OccupancyGrid(self.track, planner)
         for cartolina in self.cartolinas:
             for _ in range(planner.confirm_hits):
                 grid.add_observation(cartolina.corners())
         return plan_path(grid, GroundPoint(0.0, 0.0), self.target) is not None
+
+
+def _turn(point: GroundPoint, degrees: float) -> GroundPoint:
+    """`point` turned `degrees` clockwise (north towards east) about HOME."""
+    angle = math.radians(degrees)
+    cos, sin = math.cos(angle), math.sin(angle)
+    return GroundPoint(point.north * cos - point.east * sin, point.north * sin + point.east * cos)
+
+
+def rotated(scenario: Scenario, degrees: float) -> Scenario:
+    """The same scenario with the whole track (edges, target, cartolinas and
+    distractors) turned `degrees` clockwise about HOME: a track that is not
+    aligned with north."""
+    def place(item):  # Cartolina or Distractor
+        point = _turn(GroundPoint(item.north, item.east), degrees)
+        return dataclasses.replace(item, north=point.north, east=point.east,
+                                   yaw=item.yaw + degrees)
+
+    return dataclasses.replace(
+        scenario, cartolinas=[place(c) for c in scenario.cartolinas],
+        distractors=[place(d) for d in scenario.distractors],
+        rotation=scenario.rotation + degrees, shift=_turn(scenario.shift, degrees))
+
+
+def shifted(scenario: Scenario, north: float, east: float) -> Scenario:
+    """The same scenario with the whole track (edges, target, cartolinas and
+    distractors) moved by (`north`, `east`) meters while HOME stays put: the
+    drone takes off away from the middle of the track."""
+    def place(item):  # Cartolina or Distractor
+        return dataclasses.replace(item, north=item.north + north, east=item.east + east)
+
+    return dataclasses.replace(
+        scenario, cartolinas=[place(c) for c in scenario.cartolinas],
+        distractors=[place(d) for d in scenario.distractors],
+        shift=GroundPoint(scenario.shift.north + north, scenario.shift.east + east))
 
 
 Layout = Callable[[float], Scenario]
@@ -344,8 +404,54 @@ def offset_target(half_width: float) -> Scenario:
                     target_east=2.0)
 
 
+def diagonal_track(half_width: float) -> Scenario:
+    """`serpentine` on a track heading 30 degrees east of north: edges, walls and
+    target are not aligned with the NED axes, as on a track built on the field."""
+    scenario = rotated(serpentine(half_width), 30.0)
+    scenario.name = "diagonal_track"
+    scenario.edge_lines = True
+    scenario.description = ("pista girada 30° de norte para leste (não alinhada aos eixos "
+                            "NED), com as paredes do serpentine")
+    return scenario
+
+
+# Track heading and HOME of the offset scenarios: HOME 0.6 m left of the middle
+# of the track and 0.7 m closer to its back edge (0.8 m from it), as on a field
+# where the drone is not set down exactly where planned.
+OFFSET_ROTATION = 30.0
+OFFSET_HOME_ACROSS = -0.6
+OFFSET_HOME_ALONG = -0.7
+OFFSET_WORLD = (25.0, -15.0)  # HOME in the Gazebo world, away from its origin
+
+
+def offset_home(half_width: float) -> Scenario:
+    """`staggered_pair` on a track turned 30 degrees, with HOME off the middle of
+    the track and the whole scene away from the origin of the Gazebo world."""
+    moved = _turn(GroundPoint(-OFFSET_HOME_ALONG, -OFFSET_HOME_ACROSS), OFFSET_ROTATION)
+    scenario = shifted(rotated(staggered_pair(half_width), OFFSET_ROTATION),
+                       moved.north, moved.east)
+    scenario.name = "offset_home"
+    scenario.description = ("pista girada 30°, decolagem 0,6 m à esquerda do meio e 0,8 m "
+                            "da borda de trás, longe da origem do mundo")
+    scenario.edge_lines = True
+    scenario.world_offset = OFFSET_WORLD
+    return scenario
+
+
+def origin_shift(half_width: float) -> Scenario:
+    """`offset_home` with the drone switched on 5 m away and moved to HOME before
+    the mission: the origin of the NED frame is not where it takes off."""
+    scenario = offset_home(half_width)
+    scenario.name = "origin_shift"
+    scenario.description += (", drone ligado 5 m antes (4 m atrás, 3 m a leste) e levado "
+                             "até a decolagem: origem do NED fora do HOME")
+    scenario.spawn = GroundPoint(-4.0, 3.0)
+    return scenario
+
+
 FOCUSED: list[Layout] = [edge_entry, low_contrast, distractors_on_path, rotated_45,
-                         near_target, low_sun, single_ahead, staggered_pair, offset_target]
+                         near_target, low_sun, single_ahead, staggered_pair, offset_target,
+                         diagonal_track, offset_home, origin_shift]
 
 
 def focused_scenarios(planner: PlannerConfig | None = None) -> list[Scenario]:

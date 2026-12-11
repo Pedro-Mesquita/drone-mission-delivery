@@ -15,8 +15,15 @@ from scenarios import (
     narrowest,
     random_layout,
     random_scenario,
+    rotated,
+    shifted,
+    staggered_pair,
     zigzag,
 )
+
+from mission_delivery.config import PlannerConfig
+from mission_delivery.projection import GroundPoint
+from mission_delivery.track import track_clearance
 
 FIXED = fixed_scenarios()
 
@@ -63,3 +70,42 @@ def test_random_scenario_is_repeatable() -> None:
 def test_too_many_cartolinas_for_the_track_are_rejected() -> None:
     with pytest.raises(ValueError, match="count must be"):
         random_layout(1, 50)
+
+
+def _clearance(scenario: Scenario, point: GroundPoint) -> float:
+    return track_clearance([(p.north, p.east) for p in scenario.track], point)
+
+
+@pytest.mark.parametrize("scenario", FIXED, ids=[s.name for s in FIXED])
+def test_the_drone_fits_at_home_and_at_the_target(scenario: Scenario) -> None:
+    """Otherwise the mission refuses to take off (Mission.__post_init__)."""
+    radius = PlannerConfig().drone_radius
+    assert _clearance(scenario, GroundPoint(0.0, 0.0)) >= radius
+    assert _clearance(scenario, scenario.target) >= radius
+
+
+MOVED = [s for s in FIXED if s.name in ("diagonal_track", "offset_home", "origin_shift")]
+
+
+@pytest.mark.parametrize("scenario", MOVED, ids=[s.name for s in MOVED])
+def test_turned_and_moved_tracks_hold_every_cartolina(scenario: Scenario) -> None:
+    for cartolina in scenario.cartolinas:
+        for corner in cartolina.corners():
+            assert _clearance(scenario, corner) >= -1e-6
+
+
+def test_turning_and_moving_keep_every_distance() -> None:
+    """Rotation and shift move the whole scene together, in either order."""
+    plain = staggered_pair(1.5)
+    for moved in (shifted(rotated(plain, 30.0), 0.4, -0.7),
+                  rotated(shifted(plain, 0.4, -0.7), 30.0)):
+        for before, after in zip(plain.cartolinas, moved.cartolinas, strict=True):
+            assert _clearance(plain, GroundPoint(before.north, before.east)) == \
+                pytest.approx(_clearance(moved, GroundPoint(after.north, after.east)))
+        assert moved.has_path() is plain.has_path()
+
+
+def test_a_home_too_close_to_the_edge_has_no_path() -> None:
+    scenario = shifted(staggered_pair(1.0), 0.0, 0.8)  # HOME 0.2 m from the edge
+
+    assert not scenario.has_path()
